@@ -453,6 +453,38 @@ public class RequiredActionEmailVerificationTest extends AbstractTestRealmKeyclo
 
     }
 
+
+    @Test
+    public void verifyEmailConcurrentLoserDoesNotResendOnRefreshAfterCooldown() {
+        // A first authentication session wins the cooldown and sends the first verification email.
+        oauth.openLoginForm();
+        loginPage.login("test-user@localhost", "password");
+        verifyEmailPage.assertCurrent();
+        Assertions.assertEquals(1, mail.getReceivedMessages().length);
+
+        // A second authentication session for the same user loses the cooldown race on its
+        // automatic page load, so it must not send a second email.
+        driver2.navigate().to(oauth.loginForm().build());
+        driver2.findElement(By.id("username")).sendKeys("test-user@localhost");
+        driver2.findElement(By.id("password")).sendKeys("password");
+        driver2.findElement(By.id("password")).submit();
+        assertThat(driver2.findElement(By.linkText("Click here")), notNullValue());
+        Assertions.assertEquals(1, mail.getReceivedMessages().length,
+                "A concurrent losing request must not send a second verification email");
+
+        // Once the cooldown has passed, refreshing the losing session must still not auto-send,
+        // because the losing request was marked as handled. An explicit resend would instead go
+        // through the resend endpoint, which clears that mark.
+        try {
+            timeOffSet.set(40);
+            driver2.navigate().refresh();
+            Assertions.assertEquals(1, mail.getReceivedMessages().length,
+                    "Refreshing the losing session after the cooldown must not auto-send another email");
+        } finally {
+            timeOffSet.set(0);
+        }
+    }
+
     @Test
     public void verifyEmailResendWithRefreshes() throws IOException {
         oauth.openLoginForm();
